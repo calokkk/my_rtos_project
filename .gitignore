@@ -2,6 +2,7 @@
 build/
 Objects/
 Listings/
+DebugConfig/
 *.o
 *.obj
 *.elf
@@ -9,6 +10,14 @@ Listings/
 *.bin
 *.map
 *.lst
+*.crf
+*.d
+*.iex
+*.htm
+*.dep
+*.lnp
+*.axf
+*.dbgconf
 
 # IDE 配置文件（Keil/IAR/CLion/VS Code）
 *.uvoptx
