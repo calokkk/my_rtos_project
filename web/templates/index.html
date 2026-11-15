@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ESP01S 数据上报监控</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: "Microsoft YaHei", "Segoe UI", sans-serif;
+    background: #f0f2f5; color: #333; min-height: 100vh;
+  }
+  header {
+    background: #1f2937; color: #fff; padding: 16px 24px;
+    display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px;
+  }
+  header h1 { font-size: 20px; font-weight: 600; }
+  .status { font-size: 13px; display: flex; align-items: center; gap: 6px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: #9ca3af; }
+  .dot.ok { background: #22c55e; }
+  .dot.err { background: #ef4444; }
+  main { max-width: 1000px; margin: 24px auto; padding: 0 16px; }
+  .toolbar {
+    display: flex; align-items: center; gap: 10px; margin-bottom: 14px; flex-wrap: wrap;
+  }
+  .toolbar input[type=text] {
+    flex: 1; min-width: 180px; padding: 8px 12px;
+    border: 1px solid #d1d5db; border-radius: 6px; font-size: 14px;
+  }
+  .toolbar select, .toolbar button {
+    padding: 8px 14px; border: 1px solid #d1d5db; border-radius: 6px;
+    background: #fff; font-size: 14px; cursor: pointer;
+  }
+  .toolbar button:hover { background: #e5e7eb; }
+  .card {
+    background: #fff; border-radius: 10px; box-shadow: 0 1px 3px rgba(0,0,0,.08);
+    overflow: hidden;
+  }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th, td { padding: 10px 14px; text-align: left; border-bottom: 1px solid #f0f0f0; }
+  th { background: #f9fafb; color: #6b7280; font-weight: 600; white-space: nowrap; }
+  tbody tr:hover { background: #f8fafc; }
+  .empty { text-align: center; color: #9ca3af; padding: 32px 0; }
+  .tag {
+    display: inline-block; padding: 2px 10px; border-radius: 999px;
+    font-size: 12px; background: #e5e7eb; color: #374151;
+  }
+  .tag.alarm { background: #fee2e2; color: #b91c1c; }
+  .tag.raw   { background: #e0e7ff; color: #3730a3; }
+  footer { text-align: center; color: #9ca3af; font-size: 12px; margin: 20px 0; }
+  .ctrl { padding: 14px 18px; }
+  .ctrl-title { font-size: 14px; color: #6b7280; margin-bottom: 10px; }
+  .ctrl-row { display: flex; gap: 24px; flex-wrap: wrap; }
+  .ctrl-item { display: flex; align-items: center; gap: 8px; font-size: 14px; }
+  .ctrl-item b { min-width: 2.2em; display: inline-block; text-align: center; }
+  .ctrl-item button {
+    padding: 6px 14px; border: 1px solid #d1d5db; border-radius: 6px;
+    background: #fff; font-size: 13px; cursor: pointer;
+  }
+  .ctrl-item button:hover { background: #e5e7eb; }
+  .on  { color: #16a34a; }
+  .off { color: #9ca3af; }
+</style>
+</head>
+<body>
+<header>
+  <h1>ESP01S 数据上报监控</h1>
+  <div class="status"><span class="dot" id="dot"></span><span id="status">等待刷新…</span></div>
+</header>
+<main>
+  <div class="toolbar">
+    <input type="text" id="keyword" placeholder="搜索事件 / 详情 / 设备…">
+    <select id="autoSec">
+      <option value="3">3 秒刷新</option>
+      <option value="5" selected>5 秒刷新</option>
+      <option value="10">10 秒刷新</option>
+      <option value="0">手动</option>
+    </select>
+    <button onclick="loadData()">立即刷新</button>
+  </div>
+  <div class="card">
+    <table>
+      <thead>
+        <tr><th>#</th><th>上报时间</th><th>设备</th><th>事件</th><th>其他</th></tr>
+      </thead>
+      <tbody id="tbody">
+        <tr><td colspan="5" class="empty">加载中…</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="card" style="margin-top:14px">
+    <div class="ctrl">
+      <div class="ctrl-title">远程控制（网页 POST 下发 → 设备 GET 轮询生效）</div>
+      <div class="ctrl-row">
+        <span class="ctrl-item">
+          LED 当前 <b id="ledState" class="off">-</b>
+          <button onclick="setState('led', 1)">开</button>
+          <button onclick="setState('led', 0)">关</button>
+        </span>
+        <span class="ctrl-item">
+          蜂鸣器 当前 <b id="buzzerState" class="off">-</b>
+          <button onclick="setState('buzzer', 1)">开</button>
+          <button onclick="setState('buzzer', 0)">关</button>
+        </span>
+      </div>
+    </div>
+  </div>
+  <footer>共 <span id="count">0</span> 条记录 · 数据保存在服务端 SQLite 数据库 reports.db</footer>
+</main>
+
+<script>
+let timer = null;
+let latestId = 0;
+
+function esc(s) {
+  return String(s == null ? "" : s)
+    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+function eventTag(ev) {
+  if (!ev) return "";
+  const cls = /ALARM|报警|火警|入侵/i.test(ev) ? "tag alarm"
+            : (ev === "RAW" ? "tag raw" : "tag");
+  return '<span class="' + cls + '">' + esc(ev) + "</span>";
+}
+
+async function loadData() {
+  const dot = document.getElementById("dot");
+  const status = document.getElementById("status");
+  try {
+    const res = await fetch("/api/reports?limit=200");
+    const json = await res.json();
+    if (json.code !== 0) throw new Error("bad response");
+
+    const kw = document.getElementById("keyword").value.trim().toLowerCase();
+    const rows = json.data.filter(r => {
+      if (!kw) return true;
+      return (r.event + " " + r.detail + " " + r.device_id).toLowerCase().includes(kw);
+    });
+
+    if (json.data.length && json.data[0].id > latestId) latestId = json.data[0].id;
+
+    const tbody = document.getElementById("tbody");
+    if (!rows.length) {
+      tbody.innerHTML = '<tr><td colspan="5" class="empty">暂无数据，等待 ESP01S 上报…</td></tr>';
+    } else {
+      tbody.innerHTML = rows.map(r =>
+        "<tr><td>" + r.id + "</td><td>" + esc(r.report_time) + "</td><td>" +
+        esc(r.device_id) + "</td><td>" + eventTag(r.event) + "</td><td>" +
+        esc(r.detail) + "</td></tr>"
+      ).join("");
+    }
+    document.getElementById("count").textContent = json.data.length;
+    dot.className = "dot ok";
+    status.textContent = "上次刷新 " + new Date().toLocaleTimeString();
+  } catch (e) {
+    dot.className = "dot err";
+    status.textContent = "连接失败";
+  }
+}
+
+function restartTimer() {
+  if (timer) clearInterval(timer);
+  const sec = parseInt(document.getElementById("autoSec").value, 10);
+  if (sec > 0) timer = setInterval(loadData, sec * 1000);
+}
+
+async function setState(key, val) {
+  const dot = document.getElementById("dot");
+  try {
+    await fetch("/api/state", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ device: "esp01s", [key]: val })
+    });
+    await loadState();
+  } catch (e) {
+    dot.className = "dot err";
+    document.getElementById("status").textContent = "下发失败";
+  }
+}
+
+async function loadState() {
+  try {
+    const res = await fetch("/api/state?device=esp01s");
+    const json = await res.json();
+    if (json.code !== 0) return;
+    const led = document.getElementById("ledState");
+    const buz = document.getElementById("buzzerState");
+    led.textContent = json.data.led ? "开" : "关";
+    led.className = json.data.led ? "on" : "off";
+    buz.textContent = json.data.buzzer ? "开" : "关";
+    buz.className = json.data.buzzer ? "on" : "off";
+  } catch (e) { /* 状态拉取失败不打断主刷新 */ }
+}
+
+document.getElementById("keyword").addEventListener("input", loadData);
+document.getElementById("autoSec").addEventListener("change", restartTimer);
+loadData();
+loadState();
+restartTimer();
+</script>
+</body>
+</html>
