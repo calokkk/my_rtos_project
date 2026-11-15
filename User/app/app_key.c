@@ -1,7 +1,7 @@
 #include "main.h"                  // Device header
-#include "Key.h"
-#include "OLED.h"
-#include "Uart.h"
+#include "hal_key.h"
+#include "hal_oled.h"
+#include "hal_uart.h"
 #include "FreeRTOS.h"
 #include "task.h"
 #include "queue.h"
@@ -37,7 +37,7 @@ static inline uint8_t hal_gpio_read(void)
 
 static void key_short_press()
 {
-    uart_printf("[Key] short press\r\n");
+    hal_uart_printf("[Key] short press\r\n");
     Alarm_SendEvent(ALARM_EVT_KEY1_SHORT);
 }
 
@@ -162,7 +162,7 @@ static void btn_init(void)
  * @brief FreeRTOS 按键任务
  *        初始化按键系统后休眠；按键检测完全由中断 + 定时器驱动
  */
-void Key_Task(void *arg)
+void app_key_task(void *arg)
 {
     (void)arg;
     btn_init();

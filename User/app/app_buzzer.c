@@ -1,5 +1,5 @@
 #include "main.h"
-#include "Buzzer.h"
+#include "hal_buzzer.h"
 #include "FreeRTOS.h"
 #include "task.h"
 #include "queue.h"
@@ -20,7 +20,7 @@ void Buzzer_SendCmd(BUZZER_CMD_E cmd)
     }
 }
 
-void Buzzer_Task(void *arg)
+void app_buzzer_task(void *arg)
 {
     (void)arg;
     BUZZER_CMD_E cmd;
@@ -47,27 +47,27 @@ void Buzzer_Task(void *arg)
         switch (current)
         {
             case BUZZER_CMD_OFF:
-                Buzzer_off();
+                hal_buzzer_off();
                 beep_once_step = 0;
                 break;
 
             case BUZZER_CMD_ON:
-                Buzzer_on();
+                hal_buzzer_on();
                 break;
 
             case BUZZER_CMD_BEEP_ALARM:
-                Buzzer_toggle();    /* 每100ms翻转一次 */
+                hal_buzzer_toggle();    /* 每100ms翻转一次 */
                 break;
 
             case BUZZER_CMD_BEEP_ONCE:
                 if (beep_once_step == 0)
                 {
-                    Buzzer_on();            /* on */
+                    hal_buzzer_on();            /* on */
                     beep_once_step = 1;
                 }
                 else
                 {
-                    Buzzer_off();           /* off */
+                    hal_buzzer_off();           /* off */
                     current = BUZZER_CMD_OFF;
                     beep_once_step = 0;
                 }

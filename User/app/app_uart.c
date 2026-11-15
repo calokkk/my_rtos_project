@@ -1,7 +1,7 @@
 #include "main.h"                  // Device header
-#include "Uart.h"
-#include "LED.h"
-#include "OLED.h"
+#include "hal_uart.h"
+#include "hal_led.h"
+#include "hal_oled.h"
 #include "FreeRTOS.h"
 #include "task.h"
 #include "semphr.h"
@@ -35,15 +35,15 @@ void uart_frame_data_handler(uint8_t *buf, uint8_t len)
     portYIELD_FROM_ISR(xHigherPriorityTaskWoken);
     
     // // 调试输出：打印收到的帧内容
-    // uart_printf("Recv frame: ");
+    // hal_uart_printf("Recv frame: ");
     // for(uint8_t i = 0; i < len; i++)
     // {
-    //     uart_printf("0x%02x ", buf[i]);
+    //     hal_uart_printf("0x%02x ", buf[i]);
     // }
-    // uart_printf("\r\n");
+    // hal_uart_printf("\r\n");
 }
 
-void UART_Task(void *arg)
+void app_uart_task(void *arg)
 {
     u8 buf[64];
     DEVICE_ID_E dev_id = (DEVICE_ID_E)0;
@@ -60,12 +60,12 @@ void UART_Task(void *arg)
         // 接收队列数据
         if(xQueueReceive(xUartQueue, buf, portMAX_DELAY))
         {
-            uart_printf("Recv frame: ");
+            hal_uart_printf("Recv frame: ");
             for (u8 i = 0; i < buf[1]; i++)
             {
-                uart_printf("0x%02x ", buf[i]);
+                hal_uart_printf("0x%02x ", buf[i]);
             }
-            uart_printf("\r\n");
+            hal_uart_printf("\r\n");
 
             dev_id = (DEVICE_ID_E)buf[2];
             dev_state = (DEVICE_STATE_E)buf[3];
@@ -75,9 +75,11 @@ void UART_Task(void *arg)
             {
                 case DEVICE_LED:
                     LED_state_set(dev_state);
+                    // app_net_comm_trigger_report();
+                    app_net_comm_trigger_get(0);
                     if(xSemaphoreTake(oled_mutex, portMAX_DELAY))
                     {
-                        OLED_ShowString(1, 1, dev_state ? "LED:on " : "LED:off");
+                        hal_oled_show_string(1, 1, dev_state ? "LED:on " : "LED:off");
                         xSemaphoreGive(oled_mutex);
                     }
                     break;
@@ -86,14 +88,15 @@ void UART_Task(void *arg)
                     Buzzer_SendCmd(dev_state ? BUZZER_CMD_ON : BUZZER_CMD_OFF);
                     if(xSemaphoreTake(oled_mutex, portMAX_DELAY))
                     {
-                        OLED_ShowString(1, 1, dev_state ? "Buz:on " : "Buz:off");
+                        hal_oled_show_string(1, 1, dev_state ? "Buz:on " : "Buz:off");
                         xSemaphoreGive(oled_mutex);
                     }
                     break;
+
                 default:
                     if(xSemaphoreTake(oled_mutex, portMAX_DELAY))
                     {
-                        OLED_ShowString(1, 1, "Unknown cmd");
+                        hal_oled_show_string(1, 1, "Unknown cmd");
                         xSemaphoreGive(oled_mutex);
                     }
                     break;
@@ -102,10 +105,10 @@ void UART_Task(void *arg)
             // 在OLED上显示接收到的数据
             if(xSemaphoreTake(oled_mutex, portMAX_DELAY))
             {
-                OLED_ShowString(4, 1, "Data:");
+                hal_oled_show_string(4, 1, "Data:");
                 for(u8 i = 0; i < buf[1]; i++)
                 {
-                    OLED_ShowHexNum(4, 6 + i * 2, buf[i], 2);
+                    hal_oled_show_hex(4, 6 + i * 2, buf[i], 2);
                 }
                 xSemaphoreGive(oled_mutex);
             }

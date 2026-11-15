@@ -1,6 +1,6 @@
 #include "main.h"
-#include "IR.h"
-#include "Uart.h"
+#include "hal_ir.h"
+#include "hal_uart.h"
 #include "FreeRTOS.h"
 #include "task.h"
 #include "queue.h"
@@ -61,14 +61,14 @@ QueueHandle_t Alarm_GetOledQueue(void)
  * @brief IR EXTI 中断回调（由 isr.c 的 EXTI15_10_IRQHandler 调用）
  *
  * 在 ISR 上下文中读取 IR GPIO 电平，向事件队列发送 IR_HIGH/IR_LOW。
- * xQueueSendFromISR 同时唤醒阻塞在 xQueueReceive 上的 Alarm_Task。
+ * xQueueSendFromISR 同时唤醒阻塞在 xQueueReceive 上的 app_alarm_task。
  */
 static void ir_isr_callback(void)
 {
     ALARM_EVT_E evt;
     BaseType_t xHigherPriorityTaskWoken = pdFALSE;
 
-    evt = IR_state_get() ? ALARM_EVT_IR_HIGH : ALARM_EVT_IR_LOW;
+    evt = hal_ir_state_get() ? ALARM_EVT_IR_HIGH : ALARM_EVT_IR_LOW;
 
     if (xAlarmEventQueue != NULL)
     {
@@ -121,9 +121,9 @@ static void enter_alarm_state(ALARM_MODE_E *mode, uint8_t *countdown)
     xTimerReset(xTick1sTimer, 0);  /* 对齐滴答 */
     LED_SendCmd(LED_BLINK);
     Buzzer_SendCmd(BUZZER_CMD_BEEP_ALARM);
-    OLED_Clear();
-    OLED_ShowString(1, 1, "det IR signal:");
-    uart_printf("[Alarm] IR triggered! ALARM!\r\n");
+    hal_oled_clear();
+    hal_oled_show_string(1, 1, "det IR signal:");
+    hal_uart_printf("[Alarm] IR triggered! ALARM!\r\n");
 }
 
 /* ========== 告警状态机任务 ========== */
@@ -137,7 +137,7 @@ static void enter_alarm_state(ALARM_MODE_E *mode, uint8_t *countdown)
  *                                            ↕ (Key1短按强制撤防)
  *   * 任意模式 → (Key1长按) → CONFIG → (Key1长按) → DISARMED
  */
-void Alarm_Task(void *arg)
+void app_alarm_task(void *arg)
 {
     (void)arg;
     ALARM_EVT_E evt;
@@ -147,7 +147,7 @@ void Alarm_Task(void *arg)
 
     /* 初始化 */
     oled_disp(mode, countdown, ir_status);
-    uart_printf("[Alarm] System start, DISARMED\r\n");
+    hal_uart_printf("[Alarm] System start, DISARMED\r\n");
 
     while (1)
     {
@@ -170,15 +170,15 @@ void Alarm_Task(void *arg)
                         countdown = ARMING_COUNTDOWN_SEC;
                         xTimerReset(xTick1sTimer, 0);  /* 对齐滴答 */
                         LED_SendCmd(LED_BLINK);
-                        uart_printf("[Alarm] Arming... %ds\r\n", countdown);
-                        OLED_ShowString(1, 1, "start after:");
-                        OLED_Clear();
-                        OLED_ShowNum(2, 1, countdown, 1);
+                        hal_uart_printf("[Alarm] Arming... %ds\r\n", countdown);
+                        hal_oled_show_string(1, 1, "start after:");
+                        hal_oled_clear();
+                        hal_oled_show_num(2, 1, countdown, 1);
                         break;
 
                     case ALARM_EVT_KEY1_LONG:
                         mode = ALARM_MODE_CONFIG;
-                        uart_printf("[Alarm] Enter CONFIG\r\n");
+                        hal_uart_printf("[Alarm] Enter CONFIG\r\n");
                         break;
 
                     default:
@@ -193,23 +193,23 @@ void Alarm_Task(void *arg)
                     mode      = ALARM_MODE_DISARMED;
                     countdown = 0;
                     LED_SendCmd(LED_OFF);
-                    uart_printf("[Alarm] Arming cancelled\r\n");
+                    hal_uart_printf("[Alarm] Arming cancelled\r\n");
                 }
                 else if (evt == ALARM_EVT_TICK_1S)
                 {
                     if (countdown > 0)
                     {
                         countdown--;
-                        OLED_Clear();
-                        OLED_ShowString(1, 1, "start after:");
-                        OLED_ShowNum(2, 1, countdown, 1);
-                        uart_printf("[Alarm] Arming... %ds\r\n", countdown);
+                        hal_oled_clear();
+                        hal_oled_show_string(1, 1, "start after:");
+                        hal_oled_show_num(2, 1, countdown, 1);
+                        hal_uart_printf("[Alarm] Arming... %ds\r\n", countdown);
                     }
                     if (countdown == 0)
                     {
                         mode = ALARM_MODE_ARMED;
                         LED_SendCmd(LED_ON);
-                        uart_printf("[Alarm] Armed!\r\n");
+                        hal_uart_printf("[Alarm] Armed!\r\n");
                     }
                 }
                 break;
@@ -221,19 +221,19 @@ void Alarm_Task(void *arg)
                     mode = ALARM_MODE_DISARMED;
                     LED_SendCmd(LED_OFF);
                     Buzzer_SendCmd(BUZZER_CMD_OFF);
-                    OLED_Clear();
-                    OLED_ShowString(1, 1, "Armed:");
-                    uart_printf("[Alarm] Disarmed\r\n");
+                    hal_oled_clear();
+                    hal_oled_show_string(1, 1, "Armed:");
+                    hal_uart_printf("[Alarm] Disarmed\r\n");
                 }
                 else if (evt == ALARM_EVT_KEY1_LONG)
                 {
                     mode = ALARM_MODE_CONFIG;
-                    uart_printf("[Alarm] Enter CONFIG\r\n");
+                    hal_uart_printf("[Alarm] Enter CONFIG\r\n");
                 }
                 else if (evt == ALARM_EVT_IR_HIGH)
                 {
                     /* IR 边沿触发 → 立即读电平确认（非阻塞） */
-                    if (IR_state_get())
+                    if (hal_ir_state_get())
                     {
                         ir_status = 1;
                         enter_alarm_state(&mode, &countdown);
@@ -242,7 +242,7 @@ void Alarm_Task(void *arg)
                 else if (evt == ALARM_EVT_TICK_1S)
                 {
                     /* 兜底：布防完成时 IR 已为高（无新边沿）也能在 1s 内报警 */
-                    if (IR_state_get())
+                    if (hal_ir_state_get())
                     {
                         ir_status = 1;
                         enter_alarm_state(&mode, &countdown);
@@ -260,13 +260,13 @@ void Alarm_Task(void *arg)
                     ir_status = 0;
                     LED_SendCmd(LED_OFF);
                     Buzzer_SendCmd(BUZZER_CMD_OFF);
-                    uart_printf("[Alarm] Force disarmed\r\n");
+                    hal_uart_printf("[Alarm] Force disarmed\r\n");
                 }
                 else if (evt == ALARM_EVT_IR_LOW)
                 {
                     /* 人体离开边沿 → 立即读电平确认（非阻塞），
                        倒计时由 TICK_1S 兜底驱动 */
-                    if (!IR_state_get())
+                    if (!hal_ir_state_get())
                     {
                         ir_status = 0;
                     }
@@ -276,14 +276,14 @@ void Alarm_Task(void *arg)
                     /* 人体再次出现 → 重置倒计时 */
                     ir_status = 1;
                     countdown = ALARM_TIMEOUT_SEC;
-                    OLED_Clear();
-                    OLED_ShowString(1, 1, "det IR in period:");
-                    OLED_ShowString(2, 1, "reset countdown:");
+                    hal_oled_clear();
+                    hal_oled_show_string(1, 1, "det IR in period:");
+                    hal_oled_show_string(2, 1, "reset countdown:");
                 }
                 else if (evt == ALARM_EVT_TICK_1S)
                 {
                     /* 每秒检查：还在 → 重置；离开了 → 倒计时 */
-                    if (IR_state_get())
+                    if (hal_ir_state_get())
                     {
                         ir_status = 1;
                         countdown = ALARM_TIMEOUT_SEC;
@@ -294,9 +294,9 @@ void Alarm_Task(void *arg)
                         if (countdown > 0)
                         {
                             countdown--;
-                            OLED_ShowString(1, 1, "det No_IR signal:");
-                            OLED_ShowNum(2, 1, countdown, 1);
-                            uart_printf("[Alarm] IR clear, %ds to disarm\r\n",
+                            hal_oled_show_string(1, 1, "det No_IR signal:");
+                            hal_oled_show_num(2, 1, countdown, 1);
+                            hal_uart_printf("[Alarm] IR clear, %ds to disarm\r\n",
                                         countdown);
                         }
                         if (countdown == 0)
@@ -304,7 +304,7 @@ void Alarm_Task(void *arg)
                             mode = ALARM_MODE_ARMED;
                             LED_SendCmd(LED_ON);
                             Buzzer_SendCmd(BUZZER_CMD_OFF);
-                            uart_printf("[Alarm] Alarm timeout, back to ARMED\r\n");
+                            hal_uart_printf("[Alarm] Alarm timeout, back to ARMED\r\n");
                         }
                     }
                 }
@@ -315,11 +315,11 @@ void Alarm_Task(void *arg)
                 if (evt == ALARM_EVT_KEY1_LONG)
                 {
                     mode = ALARM_MODE_DISARMED;
-                    uart_printf("[Alarm] Exit CONFIG\r\n");
+                    hal_uart_printf("[Alarm] Exit CONFIG\r\n");
                 }
                 else if (evt == ALARM_EVT_KEY2_SHORT)
                 {
-                    uart_printf("[Alarm] Config: next item\r\n");
+                    hal_uart_printf("[Alarm] Config: next item\r\n");
                 }
                 break;
         }

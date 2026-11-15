@@ -1,5 +1,5 @@
 #include "main.h"                  // Device header
-#include "OLED.h"
+#include "hal_oled.h"
 #include "FreeRTOS.h"
 #include "task.h"
 #include "semphr.h"
@@ -28,8 +28,8 @@ void OLED1_Task(void *arg)
 	{
 		if(xSemaphoreTake(oled_mutex, portMAX_DELAY))
 		{
-			OLED_ShowString(1, 1, "t1:");
-			OLED_ShowHexNum(1, 6, count, 3);
+			hal_oled_show_string(1, 1, "t1:");
+			hal_oled_show_hex(1, 6, count, 3);
 			count++;
 			xSemaphoreGive(oled_mutex);
 			vTaskDelay(100);
@@ -37,11 +37,11 @@ void OLED1_Task(void *arg)
 	}
 }
 
-void OLED2_Task(void *arg)
+void app_oled_task(void *arg)
 {
 	KEY_INFO_T event;
 
-	OLED_ShowString(1, 1, "chenzong dog");
+	hal_oled_show_string(1, 1, "cz dog");
 	while(1)
 	{
 		if(xQueueReceive(xKeyEventQueue, &event, portMAX_DELAY))
@@ -49,13 +49,13 @@ void OLED2_Task(void *arg)
 			switch (event.event_id)
 			{
 			case KEY_2S:
-				OLED_ShowString(1, 1, "press 2s:");
-				OLED_ShowNum(1, 12, event.count, 3);
+				hal_oled_show_string(1, 1, "press 2s:");
+				hal_oled_show_num(1, 12, event.count, 3);
 				break;
 
 			case KEY_15S:
-				OLED_ShowString(2, 1, "press 15s:");
-				OLED_ShowNum(2, 12, event.count, 3);
+				hal_oled_show_string(2, 1, "press 15s:");
+				hal_oled_show_num(2, 12, event.count, 3);
 				break;
 
 			default:

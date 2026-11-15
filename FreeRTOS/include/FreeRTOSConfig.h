@@ -9,7 +9,7 @@
 #define configTICK_RATE_HZ              (1000)  // Tick频率（1ms/tick）
 #define configMAX_PRIORITIES            (16)    // 最大任务优先级（0最低，15最高）
 #define configMINIMAL_STACK_SIZE        (128)   // 空闲任务栈大小
-#define configTOTAL_HEAP_SIZE           ((size_t)(14*1024)) // 堆大小（14KB，按需调整）
+#define configTOTAL_HEAP_SIZE           ((size_t)(16*1024)) // 堆大小（14KB，按需调整）
 #define configMAX_TASK_NAME_LEN         (16)    // 任务名最大长度
 #define configUSE_TRACE_FACILITY        0       // 禁用追踪
 #define configUSE_16_BIT_TICKS          0       // 32位tick计数

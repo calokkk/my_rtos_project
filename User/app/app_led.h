@@ -19,7 +19,7 @@ void app_led_init(void);
 void LED_SendCmd(LED_CMD_E cmd);
 
 /* LED 任务入口 */
-void LED_Task(void *arg);
+void app_led_task(void *arg);
 void LED_state_set(uint8_t state);
 
 #endif

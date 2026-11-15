@@ -14,7 +14,7 @@ typedef enum
     ALARM_MODE_CONFIG,      /* 配置菜单 */
 } ALARM_MODE_E;
 
-/* ========== 告警事件（发往 Alarm_Task） ========== */
+/* ========== 告警事件（发往 app_alarm_task） ========== */
 typedef enum
 {
     ALARM_EVT_KEY1_SHORT,   /* 按键1 短按 */
@@ -45,6 +45,6 @@ void Alarm_SendEvent(ALARM_EVT_E evt);
 QueueHandle_t Alarm_GetOledQueue(void);
 
 /* 告警任务入口 */
-void Alarm_Task(void *arg);
+void app_alarm_task(void *arg);
 
 #endif

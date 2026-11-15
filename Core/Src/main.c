@@ -19,18 +19,19 @@
 /* Includes ------------------------------------------------------------------*/
 #include "main.h"
 #include "can.h"
+#include "tim.h"
 #include "usart.h"
 #include "gpio.h"
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
-#include "LED.h"
-#include "Buzzer.h"
-#include "Key.h"
-#include "IR.h"
-#include "OLED.h"
-#include "MyCAN.h"
-#include "Uart.h"
+#include "hal_led.h"
+#include "hal_buzzer.h"
+#include "hal_key.h"
+#include "hal_ir.h"
+#include "hal_oled.h"
+#include "hal_can.h"
+#include "hal_uart.h"
 #include "app/app_led.h"
 #include "app/app_oled.h"
 #include "app/app_key.h"
@@ -38,6 +39,7 @@
 #include "app/app_buzzer.h"
 #include "app/app_alarm.h"
 #include "app/app_fsm.h"
+#include "app/app_net_comm.h"
 #include "FreeRTOS.h"
 #include "task.h"
 #include "semphr.h"
@@ -112,27 +114,36 @@ int main(void)
   MX_GPIO_Init();
   MX_CAN_Init();
   MX_USART2_UART_Init();
-  
+  MX_TIM2_Init();
+  MX_USART1_UART_Init();
   /* USER CODE BEGIN 2 */
   MyCAN_Init();          /* 滤波器配置，CubeMX 没生成 */
-  uart_init();           /* 打开接收中断 */
+  hal_uart_init();           /* 打开接收中断 */
   OLED_Init();
   app_led_init();
   app_buzzer_init();
   app_alarm_init();
+  app_net_comm_init();
 
   oled_mutex     = xSemaphoreCreateMutex();
   xKeyEventQueue = xQueueCreate(QueueLength, sizeof(KEY_INFO_T));
 
-  xTaskCreate(LED_Task,    "LED_Task",    256, NULL, 1, &LED_TaskHandler);
-  xTaskCreate(OLED2_Task,  "OLED_Task",   256, NULL, 1, NULL);
-  xTaskCreate(Key_Task,    "KEY_Task",    256, NULL, 1, &KEY_TaskHandler);
-  xTaskCreate(UART_Task,   "UART_Task",   384, NULL, 1, NULL);
-  xTaskCreate(Alarm_Task,  "Alarm_Task",  384, NULL, 3, NULL);
-  xTaskCreate(Buzzer_Task, "Buzzer_Task", 256, NULL, 2, NULL);
+#define TASK_CREATE_OK(fn, name, stack, prio, handle) \
+      if(xTaskCreate(fn, name, stack, NULL, prio, handle) != pdPASS) \
+          hal_uart_printf("create %s FAILED\r\n", name)
 
-  fsm_start_with_simulate(FSM_STATE_IDLE, 10);
+  TASK_CREATE_OK(app_led_task,    "led",     256, 1, &LED_TaskHandler);
+  TASK_CREATE_OK(app_oled_task,   "oled",    256, 1, NULL);
+  TASK_CREATE_OK(app_key_task,    "key",     256, 1, &KEY_TaskHandler);
+  TASK_CREATE_OK(app_uart_task,   "uart",    384, 1, NULL);
+  TASK_CREATE_OK(app_alarm_task,  "alarm",   384, 3, NULL);
+  TASK_CREATE_OK(app_buzzer_task, "buzzer",  256, 2, NULL);
+  TASK_CREATE_OK(app_net_comm_task, "net_comm", 256, 2, NULL);
+
+  // fsm_start_with_simulate(FSM_STATE_IDLE, 10);
   vTaskStartScheduler();
+
+  hal_uart_printf("scheduler start FAILED (heap exhausted?)\r\n");
   /* USER CODE END 2 */
 
   /* Infinite loop */
@@ -188,15 +199,15 @@ void SystemClock_Config(void)
 /* USER CODE BEGIN 4 */
 /**
  * @brief 栈溢出钩子（configCHECK_FOR_STACK_OVERFLOW = 2 时必须实现）
- * @note  刻意只调用 uart_send_string 而不用 uart_printf：
+ * @note  刻意只调用 hal_uart_send_string 而不用 uart_printf：
  *        此处栈已被破坏，不能再使用 vsnprintf 这类开销大的函数。
  */
 void vApplicationStackOverflowHook(TaskHandle_t xTask, char *pcTaskName)
 {
     (void)xTask;
-    uart_send_string("\r\n[!!] STACK OVERFLOW: ");
-    uart_send_string(pcTaskName);
-    uart_send_string("\r\n");
+    hal_uart_send_string("\r\n[!!] STACK OVERFLOW: ");
+    hal_uart_send_string(pcTaskName);
+    hal_uart_send_string("\r\n");
     for (;;)
     {
     }

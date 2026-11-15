@@ -5,6 +5,6 @@
 #include "task.h"
 #include "queue.h"
 
-void UART_Task(void *arg);
+void app_uart_task(void *arg);
 
 #endif

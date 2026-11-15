@@ -1,18 +1,23 @@
+/* USER CODE BEGIN Header */
 /**
   ******************************************************************************
   * @file    tim.h
-  * @brief   TIM1 作为 HAL 时基（1 ms）的驱动接口
+  * @brief   This file contains all the function prototypes for
+  *          the tim.c file
+  ******************************************************************************
+  * @attention
   *
-  * @note    设计目的：把 HAL 时基与 FreeRTOS 心跳彻底分开
-  *          - HAL 时基      → TIM1（本文件）
-  *          - FreeRTOS 心跳 → SysTick（FreeRTOS 独占）
-  *          解决 HAL_Init() 打开 SysTick 后、调度器启动前进 xTaskIncrementTick()
-  *          访问未初始化内核对象导致的 HardFault。
+  * Copyright (c) 2026 STMicroelectronics.
+  * All rights reserved.
   *
-  *          STM32F103C8T6 无 TIM6/TIM7，故时基用 TIM1（APB2）。
+  * This software is licensed under terms that can be found in the LICENSE file
+  * in the root directory of this software component.
+  * If no LICENSE file comes with this software, it is provided AS-IS.
+  *
   ******************************************************************************
   */
-
+/* USER CODE END Header */
+/* Define to prevent recursive inclusion -------------------------------------*/
 #ifndef __TIM_H__
 #define __TIM_H__
 
@@ -23,11 +28,25 @@ extern "C" {
 /* Includes ------------------------------------------------------------------*/
 #include "main.h"
 
-/* Exported functions prototypes ---------------------------------------------*/
+/* USER CODE BEGIN Includes */
 
+/* USER CODE END Includes */
+
+extern TIM_HandleTypeDef htim2;
+
+/* USER CODE BEGIN Private defines */
+
+/* USER CODE END Private defines */
+
+void MX_TIM2_Init(void);
+
+/* USER CODE BEGIN Prototypes */
+
+/* USER CODE END Prototypes */
 
 #ifdef __cplusplus
 }
 #endif
 
 #endif /* __TIM_H__ */
+

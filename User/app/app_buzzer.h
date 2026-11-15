@@ -20,6 +20,6 @@ void app_buzzer_init(void);
 void Buzzer_SendCmd(BUZZER_CMD_E cmd);
 
 /* 蜂鸣器任务入口 */
-void Buzzer_Task(void *arg);
+void app_buzzer_task(void *arg);
 
 #endif

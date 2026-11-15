@@ -3,7 +3,7 @@
 #include "task.h"
 #include "stdio.h"
 #include "app_fsm.h"
-#include "Uart.h"
+#include "hal_uart.h"
 static uint8_t fsm_init(STATE_MACHINE_T *fsm, FSM_STATE_E init_state, uint8_t queue_len);
 void fsm_task(void *pvParameters);
 void fsm_simulate_task(void *pvParameters);
@@ -70,14 +70,14 @@ static uint8_t fsm_init(STATE_MACHINE_T *fsm, FSM_STATE_E init_state, uint8_t qu
     fsm->msg_queue = xQueueCreate(queue_len, sizeof(EVENT_MSG_T *));
     if(fsm->msg_queue == NULL)
     {
-        uart_printf("init fsm queue err");
+        hal_uart_printf("init fsm queue err");
         return 0;
     }
 
     fsm->mutex = xSemaphoreCreateMutex();
     if(fsm->mutex == NULL)
     {
-        uart_printf("init fsm mutex err");
+        hal_uart_printf("init fsm mutex err");
         return 0;
     }
 
@@ -142,7 +142,7 @@ FSM_STATE_E fsm_get_state(STATE_MACHINE_T *fsm)
 
 void fsm_print_state(STATE_MACHINE_T *fsm)
 {
-    uart_printf("fsm current state: %s\r\n", state_to_str(fsm->current_state));
+    hal_uart_printf("fsm current state: %s\r\n", state_to_str(fsm->current_state));
 }
 
 const char* event_to_str(FSM_EVENT_E event)
@@ -173,7 +173,7 @@ uint8_t fsm_start(FSM_STATE_E init_state, uint8_t queue_len)
     /* 1. 初始化状态机 */
     if(!fsm_instance_init(init_state, queue_len))
     {
-        uart_printf("fsm_start: init failed\r\n");
+        hal_uart_printf("fsm_start: init failed\r\n");
         return 0;
     }
 
@@ -185,11 +185,11 @@ uint8_t fsm_start(FSM_STATE_E init_state, uint8_t queue_len)
                    FSM_TASK_PRIORITY,
                    &g_fsm_task_handle) != pdPASS)
     {
-        uart_printf("fsm_start: create fsm_task failed\r\n");
+        hal_uart_printf("fsm_start: create fsm_task failed\r\n");
         return 0;
     }
 
-    uart_printf("fsm_start: ok, state=%s\r\n", state_to_str(init_state));
+    hal_uart_printf("fsm_start: ok, state=%s\r\n", state_to_str(init_state));
     return 1;
 }
 
@@ -208,7 +208,7 @@ uint8_t fsm_start_with_simulate(FSM_STATE_E init_state, uint8_t queue_len)
                    FSM_SIM_TASK_PRIORITY,
                    &g_fsm_sim_task_handle) != pdPASS)
     {
-        uart_printf("fsm_start_with_simulate: create sim_task failed\r\n");
+        hal_uart_printf("fsm_start_with_simulate: create sim_task failed\r\n");
         return 0;
     }
 
@@ -229,14 +229,14 @@ uint8_t fsm_process(STATE_MACHINE_T *fsm, EVENT_MSG_T *msg)
                     fsm->trans_tbl[i].callback(msg->arg);
                 }
 
-                uart_printf("fsm state [ %s ] to [ %s ], event: %d", state_to_str(fsm->current_state), state_to_str(fsm->trans_tbl[i].next), msg->event);
+                hal_uart_printf("fsm state [ %s ] to [ %s ], event: %d", state_to_str(fsm->current_state), state_to_str(fsm->trans_tbl[i].next), msg->event);
 
                 fsm->current_state = fsm->trans_tbl[i].next;
                 xSemaphoreGive(fsm->mutex);
                 return 1;
             }
         }
-        uart_printf("fsm event:%d err", msg->event);
+        hal_uart_printf("fsm event:%d err", msg->event);
         xSemaphoreGive(fsm->mutex);
         return 0;
     }
@@ -269,43 +269,43 @@ void fsm_simulate_task(void *pvParameters)
     /* 等 fsm_task 就绪 */
     vTaskDelay(pdMS_TO_TICKS(500));
 
-    uart_printf("=== FSM Simulate Start ===\r\n");
+    hal_uart_printf("=== FSM Simulate Start ===\r\n");
 
     /* 1. IDLE → START → RUNNING */
-    uart_printf("> send START\r\n");
+    hal_uart_printf("> send START\r\n");
     fsm_send_start(fsm, NULL);
     vTaskDelay(pdMS_TO_TICKS(100));
 
     /* 2. RUNNING → PAUSE → PAUSE */
-    uart_printf("> send PAUSE\r\n");
+    hal_uart_printf("> send PAUSE\r\n");
     fsm_send_pause(fsm, NULL);
     vTaskDelay(pdMS_TO_TICKS(100));
 
     /* 3. PAUSE → RESUME → RUNNING */
-    uart_printf("> send RESUME\r\n");
+    hal_uart_printf("> send RESUME\r\n");
     fsm_send_resume(fsm, NULL);
     vTaskDelay(pdMS_TO_TICKS(100));
 
     /* 4. RUNNING → ERROR → ERROR */
-    uart_printf("> send ERROR\r\n");
+    hal_uart_printf("> send ERROR\r\n");
     fsm_send_error(fsm, NULL);
     vTaskDelay(pdMS_TO_TICKS(100));
 
     /* 5. ERROR → RESET → IDLE */
-    uart_printf("> send RESET\r\n");
+    hal_uart_printf("> send RESET\r\n");
     fsm_send_reset(fsm, NULL);
     vTaskDelay(pdMS_TO_TICKS(100));
 
     /* 6. IDLE → START → RUNNING → STOP → STOP */
-    uart_printf("> send START\r\n");
+    hal_uart_printf("> send START\r\n");
     fsm_send_start(fsm, NULL);
     vTaskDelay(pdMS_TO_TICKS(100));
 
-    uart_printf("> send STOP\r\n");
+    hal_uart_printf("> send STOP\r\n");
     fsm_send_stop(fsm, NULL);
     vTaskDelay(pdMS_TO_TICKS(100));
 
-    uart_printf("=== FSM Simulate End ===\r\n");
+    hal_uart_printf("=== FSM Simulate End ===\r\n");
 
     vTaskDelete(NULL);
 }

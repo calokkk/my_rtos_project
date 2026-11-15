@@ -1,5 +1,5 @@
 #include "main.h"
-#include "LED.h"
+#include "hal_led.h"
 #include "FreeRTOS.h"
 #include "task.h"
 #include "queue.h"
@@ -21,7 +21,7 @@ void LED_SendCmd(LED_CMD_E cmd)
     }
 }
 
-void LED_Task(void *arg)
+void app_led_task(void *arg)
 {
     (void)arg;
     LED_CMD_E cmd;
@@ -33,18 +33,18 @@ void LED_Task(void *arg)
 			switch (cmd)
         	{
 				case LED_ON:
-					LED2_ON();
-                    LED1_ON();
+					hal_led2_on();
+                    hal_led1_on();
 					break;
 
 				case LED_OFF:
-					LED2_OFF();
-                    LED1_OFF();
+					hal_led2_off();
+                    hal_led1_off();
 					break;
 
 				case LED_BLINK:
-					LED2_Turn();
-                    LED1_Turn();
+					hal_led2_turn();
+                    hal_led1_turn();
 					break;
 
 				default:
@@ -59,7 +59,7 @@ void LED_Task(void *arg)
 void LED_state_set(DEVICE_STATE_E state)
 {
     if (state == DEVICE_ON)
-        LED1_ON();
+        hal_led1_on();
     else
-        LED1_OFF();
+        hal_led1_off();
 }

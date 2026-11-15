@@ -1,5 +1,5 @@
 #include "stm32f10x.h"                  // Device header
-#include "OLED.h"
+#include "hal_oled.h"
 #include "FreeRTOS.h"
 #include "task.h"
 #include "semphr.h"
