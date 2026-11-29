@@ -9,6 +9,7 @@
 #include "defines.h"
 #include "app/app_led.h"
 #include "app/app_buzzer.h"
+#include "app/app_alarm.h"
 #include <string.h>  // for memcpy
 
 static void app_uart_task(void *arg);
@@ -41,7 +42,7 @@ void app_uart_init()
 {
     if(xUartQueue == NULL)
     {
-        xUartQueue = xQueueCreate(10, sizeof(uint8_t)*BUF_SIZE_MAX);
+        xUartQueue = xQueueCreate(6, sizeof(uint8_t)*BUF_SIZE_MAX);   /* 6×64B，释放堆余量 */
         if(xUartQueue == NULL)
         {
             hal_uart_printf("uart queue create failed");
@@ -72,6 +73,12 @@ static void app_uart_task(void *arg)
         // 接收队列数据
         if(xQueueReceive(xUartQueue, buf, portMAX_DELAY))
         {
+            /* 报警期间：告警状态机独占 LED/OLED/蜂鸣器，远程控制与界面刷新全部避让 */
+            if(Alarm_GetMode() == ALARM_MODE_ALARM)
+            {
+                continue;
+            }
+
             hal_uart_printf("Recv frame: ");
             for (u8 i = 0; i < buf[1]; i++)
             {
@@ -97,7 +104,7 @@ static void app_uart_task(void *arg)
                     break;
 
                 case DEVICE_BUZZER:
-                    Buzzer_SendCmd(dev_state ? BUZZER_CMD_ON : BUZZER_CMD_OFF);
+                    Buzzer_msg_send(dev_state ? BUZZER_CMD_ON : BUZZER_CMD_OFF);
                     if(xSemaphoreTake(oled_mutex, portMAX_DELAY))
                     {
                         hal_oled_show_string(1, 1, dev_state ? "Buz:on " : "Buz:off");

@@ -40,6 +40,9 @@
 #include "app/app_alarm.h"
 #include "app/app_fsm.h"
 #include "app/app_net_comm.h"
+#include "global_task.h"
+#include "display/display.h"
+#include "audio/audio.h"
 #include "FreeRTOS.h"
 #include "task.h"
 #include "semphr.h"
@@ -77,6 +80,27 @@ void SystemClock_Config(void);
 /* USER CODE BEGIN 0 */
 
 /* USER CODE END 0 */
+
+/* 调试用：定位堆耗尽问题，问题关闭后删除 */
+extern size_t xPortGetFreeHeapSize( void );
+
+static void app_task_init()
+{
+    global_task_init();        /* 全局分发任务与队列 */
+    submod_display_init();     /* 显示子模块注册回调 */
+    audio_init();           /* audio子模块注册回调 */
+
+    app_led_init();
+    app_buzzer_init();
+    app_alarm_init();
+    app_net_comm_init();
+    app_oled_init();
+    app_uart_init();
+    app_key_init();
+
+    hal_uart_printf("free heap before sched: %d\r\n", xPortGetFreeHeapSize());
+    vTaskStartScheduler();
+}
 
 /**
   * @brief  The application entry point.
@@ -116,17 +140,9 @@ int main(void)
   hal_uart_init();           /* 打开接收中断 */
   OLED_Init();
 
-  app_led_init();
-  app_buzzer_init();
-  app_alarm_init();
-  app_net_comm_init();
-  app_oled_init();
-  app_uart_init();
-  app_key_init();
-
+  app_task_init();
   // fsm_start_with_simulate(FSM_STATE_IDLE, 10);
-  vTaskStartScheduler();
-
+  
   hal_uart_printf("scheduler start FAILED (heap exhausted?)\r\n");
   /* USER CODE END 2 */
 

@@ -5,41 +5,20 @@
 #include "task.h"
 #include "timers.h"
 #include "app/app_led.h"
+#include "global_task.h"
+#include "display.h"
 
 #define LED_BLINK_PERIOD_MS  1000
 
 static TimerHandle_t led_blink_timer = NULL;
+static void submod_display_msg_handler(void *ptr, uint16_t sub_dev, uint16_t event_id, uint16_t status);
 
 static void led_blink_timer_cb(TimerHandle_t timer)
 {
     (void)timer;
+    hal_led1_turn();
     hal_led2_turn();
 }
-
-typedef enum{
-    SUBMOD_ID_DISPLAY = 0,
-    SUBMOD_ID_AUDIO,
-    SUBMOD_ID_NETWORK,
-    SUBMOD_ID_MAX
-}SUBMOD_ID_E;
-
-void global_task_submod_callback_register(SUBMOD_ID_E submod_id,
-                                          void (*func)(void *, uint16_t, uint16_t, uint16_t));
-
-void submod_display_msg_handler(void *ptr, uint16_t sub_dev, uint16_t event_id, uint16_t status);
-
-typedef enum{
-    DISPLAY_SUB_DEV_ID_OLED,
-    DISPLAY_SUB_DEV_ID_LED,
-    DISPLAY_SUB_DEV_ID_MAX
-}DISPLAY_SUB_DEV_ID_E;
-
-typedef enum{
-    OLED_SHOW_STRING,
-    OLED_SHOW_NUMBER,
-    OLED_SHOW_CLEAR,
-    OLED_SHOW_IMAGE,
-}OLED_SHOW_E;
 
 typedef void (*display_fn)(uint16_t param1, uint16_t param2, uint16_t param3);
 
@@ -50,16 +29,24 @@ void submod_display_init(void)
 
 static void oled_msg_handler(uint16_t event_id, uint16_t status, void *ptr)
 {
+    uint8_t line, col;
+
+    line = (status >> 4) & 0x0f;
+    col  = status & 0x0f;
+
     switch(event_id)
     {
         case OLED_SHOW_STRING:
-            hal_oled_show_string(1,1, (char *)ptr);
+            hal_oled_show_string(line, col, (char *)ptr);
             break;
 
         case OLED_SHOW_NUMBER:
+            /* ptr 指向数值变量(静态/全局存储期)，固定显示1位 */
+            hal_oled_show_num(line, col, *(uint8_t *)ptr, 1);
             break;
 
         case OLED_SHOW_CLEAR:
+            hal_oled_clear();
             break;
 
         case OLED_SHOW_IMAGE:
@@ -79,6 +66,7 @@ static void led_msg_handler(uint16_t event_id, uint16_t status)
             {
                 xTimerStop(led_blink_timer, 0);
             }
+            hal_led1_on();
             hal_led2_on();
             break;
 
@@ -87,6 +75,7 @@ static void led_msg_handler(uint16_t event_id, uint16_t status)
             {
                 xTimerStop(led_blink_timer, 0);
             }
+            hal_led1_off();
             hal_led2_off();
             break;
 
@@ -111,7 +100,7 @@ static void led_msg_handler(uint16_t event_id, uint16_t status)
     }
 }
 
-void submod_display_msg_handler(void *ptr, uint16_t sub_dev, uint16_t event_id, uint16_t status)
+static void submod_display_msg_handler(void *ptr, uint16_t sub_dev, uint16_t event_id, uint16_t status)
 {
     switch (sub_dev)
     {

@@ -9,12 +9,21 @@
 #include "app/app_buzzer.h"
 #include "app/app_alarm.h"
 #include "app/isr.h"
+#include "global_task.h"
+#include "display/display.h"
 
 /* ========== 内部队列/定时器句柄 ========== */
 static QueueHandle_t xAlarmEventQueue = NULL;
-static QueueHandle_t xOledDispQueue   = NULL;
 static TimerHandle_t xTick1sTimer     = NULL;
 static TaskHandle_t xAlarmTaskHandler = NULL;
+
+/* 当前模式快照，供 Alarm_GetMode() 跨任务查询（报警期间远程控制需避让） */
+static volatile ALARM_MODE_E s_alarm_mode = ALARM_MODE_DISARMED;
+
+ALARM_MODE_E Alarm_GetMode(void)
+{
+    return s_alarm_mode;
+}
 
 /* ========== 可配置参数 ========== */
 #define ARMING_COUNTDOWN_SEC    3       /* 布防倒计时（秒） */
@@ -29,7 +38,6 @@ static void tick_1s_callback(TimerHandle_t xTimer);
 void app_alarm_init(void)
 {
     xAlarmEventQueue = xQueueCreate(20, sizeof(ALARM_EVT_E));
-    xOledDispQueue   = xQueueCreate(3,  sizeof(OLED_DISP_T));
 
     /* 1秒滴答定时器，自动重载，向事件队列发送 TICK_1S */
     if(xTick1sTimer == NULL)
@@ -63,11 +71,6 @@ void Alarm_SendEvent(ALARM_EVT_E evt)
     {
         xQueueSend(xAlarmEventQueue, &evt, pdMS_TO_TICKS(20));
     }
-}
-
-QueueHandle_t Alarm_GetOledQueue(void)
-{
-    return xOledDispQueue;
 }
 
 /* ========== 中断回调 ========== */
@@ -110,17 +113,36 @@ static void tick_1s_callback(TimerHandle_t xTimer)
 
 /* ========== 内部辅助函数 ========== */
 
-/**
- * @brief 发送显示数据到 OLED 队列
- */
-static void oled_disp(ALARM_MODE_E mode, uint8_t countdown, uint8_t ir_status)
+/* ---- LED/OLED 统一走 global_task 消息（字符串须为静态/全局存储期或字面量） ---- */
+
+#define DISP_POS(l, c)  ((uint16_t)(((uint8_t)(l) << 4) | (uint8_t)(c)))
+
+/* 通用显示消息发送 */
+static void disp_send(uint16_t sub_dev, uint16_t cmd, void *ptr, uint16_t param3)
 {
-    if (xOledDispQueue == NULL) return;
-    OLED_DISP_T disp;
-    disp.mode      = mode;
-    disp.countdown = countdown;
-    disp.ir_status = ir_status;
-    xQueueSend(xOledDispQueue, &disp, 0);
+    GLOBAL_TASK_MSG_T msg;
+
+    msg.mod_id  = SUBMOD_ID_DISPLAY;
+    msg.ptr     = ptr;
+    msg.param1  = sub_dev;
+    msg.param2  = cmd;
+    msg.param3  = param3;
+    global_normal_task_send_msg(&msg);
+}
+
+/* OLED 统一接口：STRING 传字符串地址，CLEAR 传 NULL；行列打包在 param3 */
+static void disp_oled(OLED_SHOW_E cmd, uint8_t line, uint8_t col, void *ptr)
+{
+    disp_send(DISPLAY_SUB_DEV_ID_OLED, cmd, ptr, DISP_POS(line, col));
+}
+
+/* NUMBER 数值须有静态存储期，用 static 中转后按 ptr 传地址 */
+static uint8_t oled_num_val;
+
+static void disp_oled_num(uint8_t line, uint8_t col, uint8_t value)
+{
+    oled_num_val = value;
+    disp_send(DISPLAY_SUB_DEV_ID_OLED, OLED_SHOW_NUMBER, &oled_num_val, DISP_POS(line, col));
 }
 
 /**
@@ -134,10 +156,11 @@ static void enter_alarm_state(ALARM_MODE_E *mode, uint8_t *countdown)
     *mode      = ALARM_MODE_ALARM;
     *countdown = ALARM_TIMEOUT_SEC;
     xTimerReset(xTick1sTimer, 0);  /* 对齐滴答 */
-    LED_SendCmd(LED_BLINK);
-    Buzzer_SendCmd(BUZZER_CMD_BEEP_ALARM);
-    hal_oled_clear();
-    hal_oled_show_string(1, 1, "det IR signal:");
+    disp_send(DISPLAY_SUB_DEV_ID_LED, LED_BLINK, NULL, 0);
+    Buzzer_msg_send(BUZZER_CMD_BEEP_ALARM);
+    disp_oled(OLED_SHOW_CLEAR, 0, 0, NULL);
+    disp_oled(OLED_SHOW_STRING, 1, 1, "det IR sign:");
+
     hal_uart_printf("[Alarm] IR triggered! ALARM!\r\n");
     app_net_comm_trigger_report();
 }
@@ -161,8 +184,6 @@ void app_alarm_task(void *arg)
     uint8_t      countdown = 0;
     uint8_t      ir_status = 0;
 
-    /* 初始化 */
-    oled_disp(mode, countdown, ir_status);
     hal_uart_printf("[Alarm] System start, DISARMED\r\n");
 
     while (1)
@@ -185,11 +206,11 @@ void app_alarm_task(void *arg)
                         mode      = ALARM_MODE_ARMING;
                         countdown = ARMING_COUNTDOWN_SEC;
                         xTimerReset(xTick1sTimer, 0);  /* 对齐滴答 */
-                        LED_SendCmd(LED_BLINK);
+                        disp_send(DISPLAY_SUB_DEV_ID_LED, LED_BLINK, NULL, 0);
                         hal_uart_printf("[Alarm] Arming... %ds\r\n", countdown);
-                        hal_oled_show_string(1, 1, "start after:");
-                        hal_oled_clear();
-                        hal_oled_show_num(2, 1, countdown, 1);
+                        disp_oled(OLED_SHOW_CLEAR, 0, 0, NULL);
+                        disp_oled(OLED_SHOW_STRING, 1, 1, "start after:");
+                        disp_oled_num(2, 1, countdown);
                         break;
 
                     case ALARM_EVT_KEY1_LONG:
@@ -208,7 +229,7 @@ void app_alarm_task(void *arg)
                 {
                     mode      = ALARM_MODE_DISARMED;
                     countdown = 0;
-                    LED_SendCmd(LED_OFF);
+                    disp_send(DISPLAY_SUB_DEV_ID_LED, LED_OFF, NULL, 0);
                     hal_uart_printf("[Alarm] Arming cancelled\r\n");
                 }
                 else if (evt == ALARM_EVT_TICK_1S)
@@ -216,15 +237,15 @@ void app_alarm_task(void *arg)
                     if (countdown > 0)
                     {
                         countdown--;
-                        hal_oled_clear();
-                        hal_oled_show_string(1, 1, "start after:");
-                        hal_oled_show_num(2, 1, countdown, 1);
+                        disp_oled(OLED_SHOW_CLEAR, 0, 0, NULL);
+                        disp_oled(OLED_SHOW_STRING, 1, 1, "start after:");
+                        disp_oled_num(2, 1, countdown);
                         hal_uart_printf("[Alarm] Arming... %ds\r\n", countdown);
                     }
                     if (countdown == 0)
                     {
                         mode = ALARM_MODE_ARMED;
-                        LED_SendCmd(LED_ON);
+                        disp_send(DISPLAY_SUB_DEV_ID_LED, LED_ON, NULL, 0);
                         hal_uart_printf("[Alarm] Armed!\r\n");
                     }
                 }
@@ -235,10 +256,10 @@ void app_alarm_task(void *arg)
                 if (evt == ALARM_EVT_KEY1_SHORT)
                 {
                     mode = ALARM_MODE_DISARMED;
-                    LED_SendCmd(LED_OFF);
-                    Buzzer_SendCmd(BUZZER_CMD_OFF);
-                    hal_oled_clear();
-                    hal_oled_show_string(1, 1, "Armed:");
+                    disp_send(DISPLAY_SUB_DEV_ID_LED, LED_OFF, NULL, 0);
+                    Buzzer_msg_send(BUZZER_CMD_OFF);
+                    disp_oled(OLED_SHOW_CLEAR, 0, 0, NULL);
+                    disp_oled(OLED_SHOW_STRING, 1, 1, "Armed:");
                     hal_uart_printf("[Alarm] Disarmed\r\n");
                 }
                 else if (evt == ALARM_EVT_KEY1_LONG)
@@ -274,8 +295,8 @@ void app_alarm_task(void *arg)
                     mode      = ALARM_MODE_DISARMED;
                     countdown = 0;
                     ir_status = 0;
-                    LED_SendCmd(LED_OFF);
-                    Buzzer_SendCmd(BUZZER_CMD_OFF);
+                    disp_send(DISPLAY_SUB_DEV_ID_LED, LED_OFF, NULL, 0);
+                    Buzzer_msg_send(BUZZER_CMD_OFF);
                     hal_uart_printf("[Alarm] Force disarmed\r\n");
                 }
                 else if (evt == ALARM_EVT_IR_LOW)
@@ -292,9 +313,9 @@ void app_alarm_task(void *arg)
                     /* 人体再次出现 → 重置倒计时 */
                     ir_status = 1;
                     countdown = ALARM_TIMEOUT_SEC;
-                    hal_oled_clear();
-                    hal_oled_show_string(1, 1, "det IR in period:");
-                    hal_oled_show_string(2, 1, "reset countdown:");
+                    disp_oled(OLED_SHOW_CLEAR, 0, 0, NULL);
+                    disp_oled(OLED_SHOW_STRING, 1, 1, "det IR in period:");
+                    disp_oled(OLED_SHOW_STRING, 2, 1, "reset countdown:");
                 }
                 else if (evt == ALARM_EVT_TICK_1S)
                 {
@@ -310,16 +331,16 @@ void app_alarm_task(void *arg)
                         if (countdown > 0)
                         {
                             countdown--;
-                            hal_oled_show_string(1, 1, "det No_IR signal:");
-                            hal_oled_show_num(2, 1, countdown, 1);
+                            disp_oled(OLED_SHOW_STRING, 1, 1, "det No_IR sig:");
+                            disp_oled_num(2, 1, countdown);
                             hal_uart_printf("[Alarm] IR clear, %ds to disarm\r\n",
                                         countdown);
                         }
                         if (countdown == 0)
                         {
                             mode = ALARM_MODE_ARMED;
-                            LED_SendCmd(LED_ON);
-                            Buzzer_SendCmd(BUZZER_CMD_OFF);
+                            disp_send(DISPLAY_SUB_DEV_ID_LED, LED_ON, NULL, 0);
+                            Buzzer_msg_send(BUZZER_CMD_OFF);
                             hal_uart_printf("[Alarm] Alarm timeout, back to ARMED\r\n");
                         }
                     }
@@ -340,7 +361,7 @@ void app_alarm_task(void *arg)
                 break;
         }
 
-        /* 每次事件处理后刷新 OLED */
-        oled_disp(mode, countdown, ir_status);
+        /* 每次事件处理后刷新 OLED（已改由 display 消息按需刷新） */
+        s_alarm_mode = mode;    /* 同步模式快照，供远程控制避让 */
     }
 }

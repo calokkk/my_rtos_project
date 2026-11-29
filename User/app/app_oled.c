@@ -26,6 +26,7 @@ enum{
 
 void app_oled_init(void)
 {
+#if 0
     if(oled_mutex == NULL)
     {
         oled_mutex = xSemaphoreCreateMutex();
@@ -52,6 +53,7 @@ void app_oled_init(void)
             hal_uart_printf("oled task create failed");
         }
     }
+#endif
 }
 
 static void app_oled_task(void *arg)

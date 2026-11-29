@@ -22,4 +22,5 @@ void Buzzer_SendCmd(BUZZER_CMD_E cmd);
 /* 蜂鸣器任务入口 */
 void app_buzzer_task(void *arg);
 
+void Buzzer_msg_send(BUZZER_CMD_E cmd);
 #endif

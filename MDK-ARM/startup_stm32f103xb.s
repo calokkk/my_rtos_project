@@ -40,7 +40,7 @@ __initial_sp
 ;   <o>  Heap Size (in Bytes) <0x0-0xFFFFFFFF:8>
 ; </h>
 
-Heap_Size      EQU     0x200
+Heap_Size      EQU     0x000   ; 工程不使用C库malloc（FreeRTOS用heap_4），保留会白占512B RAM
 
                 AREA    HEAP, NOINIT, READWRITE, ALIGN=3
 __heap_base

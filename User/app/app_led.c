@@ -12,6 +12,7 @@ static QueueHandle_t xLedcmdQueue = NULL;
 static TaskHandle_t xLedTaskHandler = NULL;
 void app_led_init(void)
 {
+#if 0
     if(xLedcmdQueue == NULL)
     {
         xLedcmdQueue = xQueueCreate(5, sizeof(LED_CMD_E));
@@ -30,6 +31,7 @@ void app_led_init(void)
             hal_uart_printf("led task create failed");
         }
     }
+#endif
 }
 
 void LED_SendCmd(LED_CMD_E cmd)

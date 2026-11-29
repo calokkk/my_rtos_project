@@ -5,6 +5,7 @@
 #include "queue.h"
 #include "timers.h"
 #include "app/app_buzzer.h"
+#include "global_task.h"
 
 #define BUZZER_TIMER_PERIOD_MS  100
 
@@ -112,3 +113,16 @@ void app_buzzer_task(void *arg)
         }
     }
 }
+
+void Buzzer_msg_send(BUZZER_CMD_E cmd)
+{
+    GLOBAL_TASK_MSG_T msg;
+
+    msg.mod_id  = SUBMOD_ID_AUDIO;
+    msg.ptr     = NULL;
+    msg.param1  = 0;
+    msg.param2  = (uint16_t)cmd;
+    msg.param3  = 0;
+    global_normal_task_send_msg(&msg);
+}
+

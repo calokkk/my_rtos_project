@@ -3,6 +3,7 @@
 #include "hal_uart.h"
 #include "app_led.h"
 #include "app_buzzer.h"
+#include "app_alarm.h"
 #include <stdint.h>
 #include <stdbool.h>
 #include <string.h>
@@ -429,31 +430,29 @@ void app_net_comm_task(void *arg)
 static void app_net_comm_rsp_data_handler()
 {
     uint8_t led_state = 0, buzzer_state = 0;
+    int ret;
     /* 注意：服务器 GET 响应无 "ir" 字段，ir 的 parse 恒返回 -1，ir_state 恒为 0 */
 
     hal_uart_printf("rsp_json_data: %s\r\n", rsp_json_data);
-    app_net_comm_rsp_state_parse(rsp_json_data, COMM_DEVICE_ID_LED, &led_state);
-    app_net_comm_rsp_state_parse(rsp_json_data, COMM_DEVICE_ID_BUZZER, &buzzer_state);
+
+    if(Alarm_GetMode() == ALARM_MODE_ALARM)
+    {
+        return;
+    }
+
+    ret = app_net_comm_rsp_state_parse(rsp_json_data, COMM_DEVICE_ID_LED, &led_state);
+    if(ret == 0)
+    {
+        LED_SendCmd(led_state ? LED_ON : LED_OFF);
+    }
+
+    ret = app_net_comm_rsp_state_parse(rsp_json_data, COMM_DEVICE_ID_BUZZER, &buzzer_state);
+    if(ret == 0)
+    {
+        Buzzer_msg_send(buzzer_state ? BUZZER_CMD_ON : BUZZER_CMD_OFF);
+    }
 
     hal_uart_printf("led:%d buzzer:%d\r\n", led_state, buzzer_state);
-
-    if(led_state)
-    {
-        LED_SendCmd(LED_ON);
-    }
-    else
-    {
-        LED_SendCmd(LED_OFF);
-    }
-
-    if(buzzer_state)
-    {
-        Buzzer_SendCmd(BUZZER_CMD_ON);
-    }
-    else
-    {
-        Buzzer_SendCmd(BUZZER_CMD_OFF);
-    }
 }
 static int app_net_comm_rsp_state_parse(const char *rsp_buf, uint8_t dev_id, uint8_t *state)
 {
