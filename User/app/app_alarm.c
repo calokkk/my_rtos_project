@@ -14,6 +14,7 @@
 static QueueHandle_t xAlarmEventQueue = NULL;
 static QueueHandle_t xOledDispQueue   = NULL;
 static TimerHandle_t xTick1sTimer     = NULL;
+static TaskHandle_t xAlarmTaskHandler = NULL;
 
 /* ========== 可配置参数 ========== */
 #define ARMING_COUNTDOWN_SEC    3       /* 布防倒计时（秒） */
@@ -31,14 +32,28 @@ void app_alarm_init(void)
     xOledDispQueue   = xQueueCreate(3,  sizeof(OLED_DISP_T));
 
     /* 1秒滴答定时器，自动重载，向事件队列发送 TICK_1S */
-    xTick1sTimer = xTimerCreate("Tick1s",
-                                pdMS_TO_TICKS(1000),
-                                pdTRUE,           /* 自动重载 */
-                                NULL,
-                                tick_1s_callback);
-    /* 定时器在进入 ARMING / ALARM 时按需启动/重置，不在 init 启动 */
+    if(xTick1sTimer == NULL)
+    {
+        xTick1sTimer = xTimerCreate("Tick1s",
+                                    pdMS_TO_TICKS(1000),
+                                    pdTRUE,
+                                    NULL,
+                                    tick_1s_callback);
+        if(xTick1sTimer == NULL)
+        {
+            hal_uart_printf("tick1s timer create failed");
+        }
+    }
 
-    /* 注册 IR 中断回调 */
+    if(xAlarmTaskHandler == NULL)
+    {
+        xTaskCreate(app_alarm_task, "alarm", 384, NULL, 3, &xAlarmTaskHandler);
+        if(xAlarmTaskHandler == NULL)
+        {
+            hal_uart_printf("alarm task create failed");
+        }
+    }
+
     ir_exti_callback_register(ir_isr_callback);
 }
 
@@ -124,6 +139,7 @@ static void enter_alarm_state(ALARM_MODE_E *mode, uint8_t *countdown)
     hal_oled_clear();
     hal_oled_show_string(1, 1, "det IR signal:");
     hal_uart_printf("[Alarm] IR triggered! ALARM!\r\n");
+    app_net_comm_trigger_report();
 }
 
 /* ========== 告警状态机任务 ========== */

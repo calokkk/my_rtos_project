@@ -1,6 +1,8 @@
 #include "app_net_comm.h"
 #include "main.h"
 #include "hal_uart.h"
+#include "app_led.h"
+#include "app_buzzer.h"
 #include <stdint.h>
 #include <stdbool.h>
 #include <string.h>
@@ -19,13 +21,15 @@
 
 #define COM_FAIL_RETRY_MAX      3
 #define HTTP_BODY_MAX           64                  /* 请求体缓冲 */
+static void app_net_comm_rsp_data_handler();
 
 static QueueHandle_t xNetCommQueue = NULL;
+static TaskHandle_t xNetCommTaskHandler = NULL;
 static uint8_t state;
 static uint8_t retry_cnt;
 static char http_req_buf[HTTP_REQ_BUF_MAX];     /* 组装好的完整 HTTP 报文 */
 static uint16_t http_req_len = 0;               /* 报文实际字节数 */
-
+static uint8_t rsp_json_data[128];      /* 合并行内 JSON ≤ ~110B，128 够 */
 COMM_DEVICE_REQ_INFO_T req_info;
 COMM_DEVICE_REQ_INFO_T pending_req;
 uint8_t last_req_idx = 0;
@@ -40,7 +44,23 @@ static COMM_DEVICE_REQ_INFO_T req_info_list[COMM_DEVICE_ID_NUM] = {
 
 void app_net_comm_init(void)
 {
-    xNetCommQueue = xQueueCreate(10, sizeof(COMM_DEVICE_REQ_INFO_T));
+    if(xNetCommQueue == NULL)
+    {
+        xNetCommQueue = xQueueCreate(10, sizeof(COMM_DEVICE_REQ_INFO_T));
+        if(xNetCommQueue == NULL)
+        {
+            hal_uart_printf("net comm queue create failed");
+        }
+    }
+
+    if(xNetCommTaskHandler == NULL)
+    {
+        xTaskCreate(app_net_comm_task, "net_comm", 256, NULL, 2, &xNetCommTaskHandler);
+        if(xNetCommTaskHandler == NULL)
+        {
+            hal_uart_printf("net comm task create failed");
+        }
+    }
 }
 
 void app_net_comm_send_cmd(COMM_DEVICE_REQ_INFO_T req_info)
@@ -59,7 +79,7 @@ void app_net_comm_trigger_report(void)
     req.device_id = COMM_DEVICE_ID_IR;          /* 上报固定走 IR 通道 */
     req.req_type  = COMM_REQ_TYPE_POST;
     memset(req.data, 0, sizeof(req.data));
-		xQueueSend(xNetCommQueue, &req, 0);
+    xQueueSend(xNetCommQueue, &req, 0);
 }
 
 bool app_net_comm_trigger_get(COMM_DEVICE_ID_E device_id)
@@ -84,9 +104,9 @@ char* dev_idx_to_str(uint8_t dev_idx)
 {
     switch(dev_idx)
     {
-        CASE_M(COMM_DEVICE_ID_IR);
-        CASE_M(COMM_DEVICE_ID_LED);
-        CASE_M(COMM_DEVICE_ID_BUZZER);
+        case COMM_DEVICE_ID_IR: return "IR";
+        case COMM_DEVICE_ID_LED: return "LED";
+        case COMM_DEVICE_ID_BUZZER: return "BUZZER";
         default: return "UNKNOWN";
     }
 }
@@ -98,36 +118,70 @@ static bool app_net_comm_at_send_cmd_wait_for(const char* cmd, const char* expec
 {
     uint16_t cmd_len;
     uint8_t send_buf[200];
-    TickType_t start_tick = xTaskGetTickCount();
+    char line[128];             /* 所有匹配关键字（OK/CONNECT/CLOSED...）均在单行内，查 line 即可 */
+    uint16_t line_len = 0;
+    TickType_t start_tick;
 
-    cmd_len = (uint16_t)strlen(cmd);
-    if(cmd_len >= (uint16_t)(sizeof(send_buf) - 1))
+    if(cmd != NULL) // 发送AT命令, NULL则跳过发送，只检查
     {
-        return false;                       /* 超出发送缓冲，拒绝发送 */
-    }
-    memcpy(send_buf, cmd, cmd_len);
-    send_buf[cmd_len] = '\0';               /* 保证下方 hal_uart_printf("%s") 不越界 */
-    
-    hal_esp01s_send_buffer(send_buf, cmd_len);
-    hal_uart_printf("[%s] to [esp]: %s", dev_idx_to_str(req_info_list[last_req_idx].device_id),send_buf);
-    while(xTaskGetTickCount() - start_tick < timeout)
-    {
-        // todo, check rsp;
-        vTaskDelay(pdMS_TO_TICKS(10));
-        if(xTaskGetTickCount() - start_tick > 2500)
+        cmd_len = (uint16_t)strlen(cmd);
+        if(cmd_len >= (uint16_t)(sizeof(send_buf) - 1))
         {
-            return true;
+            return false;                       /* 超出发送缓冲，拒绝发送 */
         }
-        // if(strstr(rsp, expect))
-        // {
-        //     return true;
-        // }
-        // else
-        // {
-        //     return false;
-        // }
+        memcpy(send_buf, cmd, cmd_len);
+        send_buf[cmd_len] = '\0';               /* 保证下方 hal_uart_printf("%s") 不越界 */
+        
+        hal_esp01s_flush_recv(); // clear first
+        hal_esp01s_send_buffer(send_buf, cmd_len);
+
+        // hal_uart_printf("[%s] >> [esp]: %s\r\n",
+        //                 dev_idx_to_str(req_info_list[last_req_idx].device_id),
+        //                 send_buf);
+
     }
 
+    /* 注意：rsp_json_data 是跨调用的"信箱"，这里不能清——
+     * 清空只在 handler 消费后做，否则刚投递的 JSON 会被下一条命令的等待清掉 */
+    start_tick = xTaskGetTickCount();
+
+    while((xTaskGetTickCount() - start_tick) < pdMS_TO_TICKS(timeout))
+    {
+        // vTaskDelay(pdMS_TO_TICKS(10));
+        // if((xTaskGetTickCount() - start_tick) > pdMS_TO_TICKS(2000))
+        //     return true;
+        line_len = hal_esp01s_get_line(line, sizeof(line) - 1);
+        if(line_len > 0)
+        {
+            line[line_len] = '\0';
+            // hal_uart_printf("[esp] >> [%s]: %s", dev_idx_to_str(req_info_list[last_req_idx].device_id), line);
+
+            if(strstr(line, expect) != NULL)
+            {
+                return true;                            /* OK / SEND OK / CLOSED */
+            }
+            if(strstr(line, "ERROR") != NULL ||
+               strstr(line, "busy") != NULL)
+            {
+                return false;                           /* 快速失败 */
+            }
+
+            char *p = strstr(line, "{\"code\":0,\"data");
+            if(p != NULL)
+            {
+                uint16_t n = strlen(p);
+                if(n >= sizeof(rsp_json_data)) n = sizeof(rsp_json_data) - 1;
+                memcpy(rsp_json_data, p, n);
+                rsp_json_data[n] = '\0';               /* 保证 NUL 结尾 */
+            }
+        }
+        else
+        {
+            vTaskDelay(pdMS_TO_TICKS(10));              /* 让 CPU 等 ISR 收包 */
+        }
+    }
+
+    hal_uart_printf("[esp] >> wait TIMEOUT: %s", expect);   /* 诊断：哪一步超时一目了然 */
     return false;
 }
 
@@ -180,7 +234,10 @@ static uint16_t app_net_comm_build_http_body(COMM_REQ_TYPE_E req_type)
 
 static bool app_net_comm_send_http_body(void)
 {
-    return app_net_comm_at_send_cmd_wait_for(http_req_buf, "OK", 3000);
+    /* 发完即返回：SEND OK 挤在响应突发里常被 FIFO 挤掉，等它 = 白等 3s + 误入重试。
+     * 报文数据无条件发出（Recv 81 bytes 即回执），响应统一由 WAIT_RSP 收集 */
+    hal_esp01s_send_buffer((uint8_t *)http_req_buf, http_req_len);
+    return true;
 }
 
 static bool app_net_comm_send_connect_cmd(void)
@@ -189,7 +246,7 @@ static bool app_net_comm_send_connect_cmd(void)
 
     snprintf(cmd, sizeof(cmd), "AT+CIPSTART=\"TCP\",\"%s\",%u\r\n",
              HTTP_HOST_IP, HTTP_HOST_PORT);
-    return app_net_comm_at_send_cmd_wait_for(cmd, "OK", 3000);
+    return app_net_comm_at_send_cmd_wait_for(cmd, "CONNECT", 4000);   /* 挂死的连接等再久也不会好，4s 早掐早重试 */
 }
 
 static bool app_net_comm_send_len_cmd(uint16_t len)
@@ -214,15 +271,17 @@ static void esp01s_hw_reset(void)
     HAL_GPIO_WritePin(GPIOB, GPIO_PIN_12, GPIO_PIN_SET);
     hal_uart_printf("esp01s: hw reset done, waiting ready...\r\n");
     vTaskDelay(pdMS_TO_TICKS(2000));                /* 等 ESP 重启完成，期间不发任何指令 */
+    app_net_comm_at_send_cmd_wait_for("ATE0\r\n", "OK", 1000);
 }
 
 void app_net_comm_task(void *arg)
 {
     esp01s_hw_reset();                  /* 上电先复位 ESP 模块，恢复到干净状态 */
+    state = NET_COMM_STATE_WAIT_GOT_IP;
 
     while(1)
     {
-        if(has_pending == 0)
+        if((state == NET_COMM_STATE_IDLE) && (has_pending == 0))
         {
             if(xQueueReceive(xNetCommQueue, &req_info, pdMS_TO_TICKS(1000)))
             {
@@ -255,6 +314,17 @@ void app_net_comm_task(void *arg)
         {
             case NET_COMM_STATE_IDLE:
                 has_pending = 0;
+                break;
+
+            case NET_COMM_STATE_WAIT_GOT_IP:
+                if(app_net_comm_at_send_cmd_wait_for(NULL, "GOT IP", 15000))
+                {
+                    state = NET_COMM_STATE_IDLE;
+                }
+                else
+                {
+                    esp01s_hw_reset();
+                }
                 break;
 
             case NET_COMM_STATE_CHECK_IP:
@@ -331,7 +401,10 @@ void app_net_comm_task(void *arg)
             case NET_COMM_STATE_WAIT_RSP:
             {
                 //data handler
+                app_net_comm_at_send_cmd_wait_for(NULL, "CLOSED", 2000);
+                app_net_comm_rsp_data_handler();
                 state = NET_COMM_STATE_IDLE;
+                vTaskDelay(pdMS_TO_TICKS(50));      /* 给 ESP 一点释放时间 */
                 break;
             }
 
@@ -353,7 +426,35 @@ void app_net_comm_task(void *arg)
     }
 }
 
+static void app_net_comm_rsp_data_handler()
+{
+    uint8_t led_state = 0, buzzer_state = 0;
+    /* 注意：服务器 GET 响应无 "ir" 字段，ir 的 parse 恒返回 -1，ir_state 恒为 0 */
 
+    hal_uart_printf("rsp_json_data: %s\r\n", rsp_json_data);
+    app_net_comm_rsp_state_parse(rsp_json_data, COMM_DEVICE_ID_LED, &led_state);
+    app_net_comm_rsp_state_parse(rsp_json_data, COMM_DEVICE_ID_BUZZER, &buzzer_state);
+
+    hal_uart_printf("led:%d buzzer:%d\r\n", led_state, buzzer_state);
+
+    if(led_state)
+    {
+        LED_SendCmd(LED_ON);
+    }
+    else
+    {
+        LED_SendCmd(LED_OFF);
+    }
+
+    if(buzzer_state)
+    {
+        Buzzer_SendCmd(BUZZER_CMD_ON);
+    }
+    else
+    {
+        Buzzer_SendCmd(BUZZER_CMD_OFF);
+    }
+}
 static int app_net_comm_rsp_state_parse(const char *rsp_buf, uint8_t dev_id, uint8_t *state)
 {
     const char *dev_key;

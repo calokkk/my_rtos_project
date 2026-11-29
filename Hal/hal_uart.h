@@ -21,4 +21,9 @@ void uart_frame_cb_register(uart_frame_callback cb);
 void hal_esp01s_send_buffer(u8 *data, u16 len);
 void hal_esp01s_send_string(const char *str);
 
+/* USART1 <- ESP01S 回复读取（ping-pong 行缓冲，任务侧调用） */
+u16 hal_esp01s_get_line(char *dst, u16 maxlen);    /* 取一行，无新行返回 0 */
+u16 hal_esp01s_get_partial(char *dst, u16 maxlen); /* 取未完结的半行 */
+void hal_esp01s_flush_recv(void);                  /* 清空未读数据 */
+
 #endif

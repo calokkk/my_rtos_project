@@ -6,11 +6,30 @@
 #include "app/app_led.h"
 #include "app/defines.h"
 
+static void app_led_task(void *arg);
+	
 static QueueHandle_t xLedcmdQueue = NULL;
-
+static TaskHandle_t xLedTaskHandler = NULL;
 void app_led_init(void)
 {
-    xLedcmdQueue = xQueueCreate(5, sizeof(LED_CMD_E));
+    if(xLedcmdQueue == NULL)
+    {
+        xLedcmdQueue = xQueueCreate(5, sizeof(LED_CMD_E));
+        if(xLedcmdQueue == NULL)
+        {
+            hal_uart_printf("led queue create failed");
+        }
+    }
+
+    if(xLedTaskHandler == NULL)
+    {
+        xTaskCreate(app_led_task, "Led", 256, NULL, 1, &xLedTaskHandler);
+
+        if(xLedTaskHandler == NULL)
+        {
+            hal_uart_printf("led task create failed");
+        }
+    }
 }
 
 void LED_SendCmd(LED_CMD_E cmd)
@@ -21,7 +40,7 @@ void LED_SendCmd(LED_CMD_E cmd)
     }
 }
 
-void app_led_task(void *arg)
+static void app_led_task(void *arg)
 {
     (void)arg;
     LED_CMD_E cmd;

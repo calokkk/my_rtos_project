@@ -64,12 +64,7 @@
 /* Private variables ---------------------------------------------------------*/
 
 /* USER CODE BEGIN PV */
-SemaphoreHandle_t oled_mutex;
-QueueHandle_t     xKeyEventQueue;
-TaskHandle_t      LED_TaskHandler;
-TaskHandle_t      KEY_TaskHandler;
-typedef struct { uint8_t event_id; uint8_t count; } KEY_INFO_T;
-#define QueueLength 10
+/* 各模块的队列/任务/定时器已收进各自 app_xxx_init()，main 只负责按序调用 */
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -120,25 +115,14 @@ int main(void)
   MyCAN_Init();          /* 滤波器配置，CubeMX 没生成 */
   hal_uart_init();           /* 打开接收中断 */
   OLED_Init();
+
   app_led_init();
   app_buzzer_init();
   app_alarm_init();
   app_net_comm_init();
-
-  oled_mutex     = xSemaphoreCreateMutex();
-  xKeyEventQueue = xQueueCreate(QueueLength, sizeof(KEY_INFO_T));
-
-#define TASK_CREATE_OK(fn, name, stack, prio, handle) \
-      if(xTaskCreate(fn, name, stack, NULL, prio, handle) != pdPASS) \
-          hal_uart_printf("create %s FAILED\r\n", name)
-
-  TASK_CREATE_OK(app_led_task,    "led",     256, 1, &LED_TaskHandler);
-  TASK_CREATE_OK(app_oled_task,   "oled",    256, 1, NULL);
-  TASK_CREATE_OK(app_key_task,    "key",     256, 1, &KEY_TaskHandler);
-  TASK_CREATE_OK(app_uart_task,   "uart",    384, 1, NULL);
-  TASK_CREATE_OK(app_alarm_task,  "alarm",   384, 3, NULL);
-  TASK_CREATE_OK(app_buzzer_task, "buzzer",  256, 2, NULL);
-  TASK_CREATE_OK(app_net_comm_task, "net_comm", 256, 2, NULL);
+  app_oled_init();
+  app_uart_init();
+  app_key_init();
 
   // fsm_start_with_simulate(FSM_STATE_IDLE, 10);
   vTaskStartScheduler();

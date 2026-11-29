@@ -1,0 +1,21 @@
+接口get
+
+AT+CIPSTART="TCP","api.open-meteo.com",80
+
+AT+CIPSEND=117
+
+GET /v1/forecast?latitude=39.91&longitude=116.40&current_weather=true HTTP/1.1
+Host: api.open-meteo.com
+
+
+
+AT+CIPSTART="TCP","192.168.4.109",8080
+AT+CIPSEND=175
+
+POST /api/report HTTP/1.1
+Host: 192.168.4.109
+Content-Type: application/json
+Content-Length: 50
+Connection: close
+
+{"device":"esp01s","event":"ALARM","detail":"PIR"}

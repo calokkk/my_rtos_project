@@ -5,7 +5,6 @@
 #include "task.h"
 #include "queue.h"
 
-void OLED1_Task(void *arg);
-void app_oled_task(void *arg);
+void app_oled_init(void);
 
 #endif

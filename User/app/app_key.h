@@ -4,6 +4,5 @@
 #include "FreeRTOS.h"
 #include "task.h"
 
-void app_key_task(void *arg);
-
+void app_key_init(void);
 #endif

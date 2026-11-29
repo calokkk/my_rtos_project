@@ -11,12 +11,14 @@
 #include "app/app_buzzer.h"
 #include <string.h>  // for memcpy
 
+static void app_uart_task(void *arg);
+#define BUF_SIZE_MAX    64
 // 外部变量声明
 extern SemaphoreHandle_t oled_mutex;
 
 // 队列句柄
 QueueHandle_t xUartQueue;
-
+TaskHandle_t xUartTaskHandler = NULL;
 // 定义UART命令
 #define CMD_LED_ON    0x01
 #define CMD_LED_OFF   0x02
@@ -33,28 +35,38 @@ void uart_frame_data_handler(uint8_t *buf, uint8_t len)
         }
     }
     portYIELD_FROM_ISR(xHigherPriorityTaskWoken);
-    
-    // // 调试输出：打印收到的帧内容
-    // hal_uart_printf("Recv frame: ");
-    // for(uint8_t i = 0; i < len; i++)
-    // {
-    //     hal_uart_printf("0x%02x ", buf[i]);
-    // }
-    // hal_uart_printf("\r\n");
 }
 
-void app_uart_task(void *arg)
+void app_uart_init()
+{
+    if(xUartQueue == NULL)
+    {
+        xUartQueue = xQueueCreate(10, sizeof(uint8_t)*BUF_SIZE_MAX);
+        if(xUartQueue == NULL)
+        {
+            hal_uart_printf("uart queue create failed");
+        }
+    }
+
+    if(xUartTaskHandler == NULL)
+    {
+        xTaskCreate(app_uart_task, "Uart", 384, NULL, 1, &xUartTaskHandler);
+
+        if(xUartTaskHandler == NULL)
+        {
+            hal_uart_printf("uart task create failed");
+        }
+    }
+
+    uart_frame_cb_register(uart_frame_data_handler);
+}
+
+static void app_uart_task(void *arg)
 {
     u8 buf[64];
     DEVICE_ID_E dev_id = (DEVICE_ID_E)0;
     DEVICE_STATE_E dev_state = (DEVICE_STATE_E)0;
 
-    // 创建队列（必须在注册回调之前创建，避免回调访问未创建的队列）
-    xUartQueue = xQueueCreate(10, sizeof(buf));
-    
-    // 注册回调（回调中使用xUartQueue，所以队列必须先创建）
-    uart_frame_cb_register(uart_frame_data_handler);
-    
     while(1)
     {
         // 接收队列数据

@@ -15,3 +15,8 @@ void hal_buzzer_toggle(void)
 {
     HAL_GPIO_TogglePin(BUZZER_GPIO_Port, BUZZER_Pin);
 }
+
+void hal_buzzer_state_set(uint8_t state)
+{
+    HAL_GPIO_WritePin(BUZZER_GPIO_Port, BUZZER_Pin, !state);
+}

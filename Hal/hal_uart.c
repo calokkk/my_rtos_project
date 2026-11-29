@@ -23,8 +23,13 @@ uint8_t protocol_type = 0;
 static u16 raw_tx_remaining = 0;
 
 #define ESP_BUF_MAX     128
-static u8 esp_rx_buf[ESP_BUF_MAX];
-static u8 esp_rx_idx = 0;
+#define ESP_LINE_NUM    4
+static u8  esp_line[ESP_LINE_NUM][ESP_BUF_MAX];
+static u16 esp_line_len[ESP_LINE_NUM];
+static u8  esp_wr_idx = 0;                  /* 下一个待写入槽 */
+static volatile u8 esp_rd_idx = 0;          /* 最旧未读槽 */
+static volatile u8 esp_line_cnt = 0;        /* 未读行数 */
+static u16 esp_pos = 0;                     /* 当前写槽内位置 */
 
 void hal_uart_init()
 {
@@ -72,7 +77,6 @@ int fputc(int ch, FILE *f)
 
 void hal_esp01s_send_buffer(u8 *data, u16 len)
 {
-    hal_uart_send_buffer((u8 *)"[esp to dev]:", 13);        /* 前缀 → PC（UART2） */
     HAL_UART_Transmit(&huart1, data, len, 100);         /* 数据 → ESP（USART1） */
 }
 
@@ -201,20 +205,82 @@ static void esp_recv_buffer(u8 data)
 {
     if(data == '\n')
     {
-        if(esp_rx_idx < ESP_BUF_MAX)
+        if(esp_pos < ESP_BUF_MAX)
         {
-            esp_rx_buf[esp_rx_idx++] = data;         /* 保留换行，整行输出 */
+            esp_line[esp_wr_idx][esp_pos++] = data;
         }
-        hal_uart_send_buffer(esp_rx_buf, esp_rx_idx);    /* 回显到 PC（UART2） */
-        esp_rx_idx = 0;
+        esp_line_len[esp_wr_idx] = esp_pos;
+        if(esp_line_cnt < ESP_LINE_NUM)
+        {
+            esp_line_cnt++;                 /* 未满：入队 */
+        }
+        else
+        {
+            esp_rd_idx = (esp_rd_idx + 1) % ESP_LINE_NUM;   /* 满：丢最旧行 */
+        }
+        esp_wr_idx = (esp_wr_idx + 1) % ESP_LINE_NUM;       /* wr 始终前进 */
+        esp_pos = 0;
         return;
     }
 
-    if(esp_rx_idx >= ESP_BUF_MAX)
+    if(esp_pos >= ESP_BUF_MAX)
     {
-        esp_rx_idx = 0;                              /* 行超长，丢弃重收 */
+        esp_pos = 0;
     }
-    esp_rx_buf[esp_rx_idx++] = data;
+    esp_line[esp_wr_idx][esp_pos++] = data;
+}
+
+/* ===== 任务侧读取接口（新增）===== */
+
+/* 取一行 ESP 回复（读出即清 ready），返回行长度；无新行返回 0 */
+u16 hal_esp01s_get_line(char *dst, u16 maxlen)
+{
+    u16 len = 0;
+    uint32_t primask = __get_PRIMASK();
+
+    __disable_irq();
+    if(esp_line_cnt > 0)
+    {
+        len = esp_line_len[esp_rd_idx];
+        if(len > maxlen)
+        {
+            len = maxlen;
+        }
+        memcpy(dst, esp_line[esp_rd_idx], len);
+        esp_rd_idx = (esp_rd_idx + 1) % ESP_LINE_NUM;
+        esp_line_cnt--;
+    }
+    __set_PRIMASK(primask);
+    return len;
+}
+
+/* 取未以 '\n' 结尾的半行（+IPD 的 JSON 尾巴可能没有换行）。
+ * 只拷贝不清除：ISR 还在填，任务侧靠超时兜底拼接 */
+u16 hal_esp01s_get_partial(char *dst, u16 maxlen)
+{
+    u16 len = esp_pos;
+    uint32_t primask = __get_PRIMASK();
+
+    __disable_irq();
+    if(len > maxlen)
+    {
+        len = maxlen;
+    }
+    memcpy(dst, esp_line[esp_wr_idx], len);
+    __set_PRIMASK(primask);
+    return len;
+}
+
+/* 丢弃所有未读数据（发新指令前调用，避免旧回复误匹配） */
+void hal_esp01s_flush_recv(void)
+{
+    uint32_t primask = __get_PRIMASK();
+
+    __disable_irq();
+    esp_rd_idx = esp_wr_idx;                /* wr 槽作废，从它重收 */
+    esp_line_cnt = 0;
+    esp_pos = 0;
+    __set_PRIMASK(primask);
 }
 
 /* 接收完成回调（中断里直接处理：解析/转发/回显） */

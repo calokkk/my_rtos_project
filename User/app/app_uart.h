@@ -5,6 +5,7 @@
 #include "task.h"
 #include "queue.h"
 
+void app_uart_init(void);
 void app_uart_task(void *arg);
 
 #endif

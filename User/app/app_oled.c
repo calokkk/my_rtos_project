@@ -1,13 +1,17 @@
 #include "main.h"                  // Device header
 #include "hal_oled.h"
+#include "hal_uart.h"
 #include "FreeRTOS.h"
 #include "task.h"
 #include "semphr.h"
 #include "queue.h"
 
-// 外部变量声明
-extern SemaphoreHandle_t oled_mutex;
-extern QueueHandle_t xKeyEventQueue;
+static void app_oled_task(void *arg);
+
+/* oled_mutex 供 app_uart / app_oled 两个模块共用，故保持全局可见 */
+SemaphoreHandle_t oled_mutex = NULL;
+static QueueHandle_t xKeyEventQueue = NULL;
+static TaskHandle_t xOledTaskHandler = NULL;
 
 typedef struct
 {
@@ -20,24 +24,37 @@ enum{
 	KEY_15S
 };
 
-void OLED1_Task(void *arg)
+void app_oled_init(void)
 {
-	static uint8_t count;
+    if(oled_mutex == NULL)
+    {
+        oled_mutex = xSemaphoreCreateMutex();
+        if(oled_mutex == NULL)
+        {
+            hal_uart_printf("oled mutex create failed");
+        }
+    }
 
-	while(1)
-	{
-		if(xSemaphoreTake(oled_mutex, portMAX_DELAY))
-		{
-			hal_oled_show_string(1, 1, "t1:");
-			hal_oled_show_hex(1, 6, count, 3);
-			count++;
-			xSemaphoreGive(oled_mutex);
-			vTaskDelay(100);
-		}
-	}
+    if(xKeyEventQueue == NULL)
+    {
+        xKeyEventQueue = xQueueCreate(10, sizeof(KEY_INFO_T));
+        if(xKeyEventQueue == NULL)
+        {
+            hal_uart_printf("key event queue create failed");
+        }
+    }
+
+    if(xOledTaskHandler == NULL)
+    {
+        xTaskCreate(app_oled_task, "oled", 256, NULL, 1, &xOledTaskHandler);
+        if(xOledTaskHandler == NULL)
+        {
+            hal_uart_printf("oled task create failed");
+        }
+    }
 }
 
-void app_oled_task(void *arg)
+static void app_oled_task(void *arg)
 {
 	KEY_INFO_T event;
 
